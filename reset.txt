@@ -1,0 +1,124 @@
+✅ STEP 1 — Forgot Password Controller (Generate JWT)
+const jwt = require("jsonwebtoken");
+
+exports.forgotPassword = async (req, res) => {
+  const { email } = req.body;
+
+  const existingUser = await user.findOne({ email });
+
+  if (!existingUser) {
+    return res.status(400).json({
+      status: "fail",
+      message: "User not found",
+    });
+  }
+
+  // Create JWT reset token (15 minutes expiry)
+  const resetToken = jwt.sign(
+    { id: existingUser._id },
+    process.env.JWT_SECRET,
+    { expiresIn: "15m" }
+  );
+
+  const resetLink = `http://localhost:3000/reset-password/${resetToken}`;
+
+  await transporter.sendMail({
+    to: email,
+    subject: "Reset Your Password",
+    html: `
+      <h2>Password Reset</h2>
+      <p>Click below to reset your password:</p>
+      <a href="${resetLink}">Reset Password</a>
+      <p>This link expires in 15 minutes.</p>
+    `,
+  });
+
+  res.json({
+    status: "success",
+    message: "Reset link sent to email",
+  });
+};
+
+✅ STEP 2 — React Route
+<Route path="/reset-password/:token" element={<ResetPassword />} />
+
+✅ STEP 3 — Reset Password Page (React)
+import { useParams } from "react-router-dom";
+import { useState } from "react";
+import axios from "axios";
+
+export default function ResetPassword() {
+  const { token } = useParams();
+  const [password, setPassword] = useState("");
+
+  const handleSubmit = async () => {
+    await axios.post("http://localhost:5000/api/auth/reset-password", {
+      token,
+      password,
+    });
+  };
+
+  return (
+    <div>
+      <h2>Set New Password</h2>
+      <input
+        type="password"
+        placeholder="New Password"
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      <button onClick={handleSubmit}>Reset</button>
+    </div>
+  );
+}
+
+✅ STEP 4 — Reset Password Controller (Verify JWT)
+exports.resetPassword = async (req, res) => {
+  try {
+    const { token, password } = req.body;
+
+    if (!token || !password) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Token and password required",
+      });
+    }
+
+    // Verify JWT
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    const existingUser = await user.findById(decoded.id);
+
+    if (!existingUser) {
+      return res.status(400).json({
+        status: "fail",
+        message: "User not found",
+      });
+    }
+
+    // Prevent reuse of old password
+    const isSame = await bcrypt.compare(password, existingUser.password);
+
+    if (isSame) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Cannot reuse old password",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    existingUser.password = hashedPassword;
+
+    await existingUser.save();
+
+    res.json({
+      status: "success",
+      message: "Password reset successful",
+    });
+
+  } catch (err) {
+    return res.status(400).json({
+      status: "fail",
+      message: "Invalid or expired token",
+    });
+  }
+};
